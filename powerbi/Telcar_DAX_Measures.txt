@@ -1,0 +1,213 @@
+// TELCAR SUPPLY & PROFIT INTELLIGENCE V3 — Power BI measures and helper tables
+// Author: Daniel Elombi · Synthetic data, not Telcar internal data
+// How to use: Modeling → New table for each TABLE; Home → New measure for each MEASURE (in order).
+// Put all measures in a table called _Measures and set the Display folder shown in [brackets].
+// Use dimension columns (Dim_BuyingCenter, Dim_Supplier, Dim_Customer, Dim_Date) on axes and slicers.
+
+// ================= CALCULATED TABLES (Modeling → New table) =================
+
+COPQ Component =
+DATATABLE (
+    "Component", STRING, "Order", INTEGER,
+    {
+        { "Grade discounts", 1 },
+        { "Excess weight loss", 2 },
+        { "Rehandling", 3 },
+        { "Customer claims", 4 },
+        { "Penalties recovered", 5 }
+    }
+)
+
+Scenario =
+DATATABLE (
+    "Scenario", STRING, "Order", INTEGER,
+    {
+        { "Current", 1 },
+        { "Quality improvement", 2 }
+    }
+)
+
+Cost Bridge =
+DATATABLE (
+    "Step", STRING, "Order", INTEGER,
+    {
+        { "Sales", 1 },
+        { "Supplier payout", 2 },
+        { "Export levy", 3 },
+        { "Logistics", 4 },
+        { "Storage", 5 },
+        { "Financing", 6 },
+        { "Rehandling", 7 },
+        { "Claims", 8 }
+    }
+)
+
+// ================= MEASURES (Home → New measure) =================
+
+// ----- 1 Supply -----
+
+// [1 Supply] Tonnes of cocoa received · Format: #,##0.00
+Total Intake MT = SUM ( Fact_Batch[Net_Weight_MT] )
+
+// [1 Supply] Number of batches · Format: #,##0
+Total Batches = COUNTROWS ( Fact_Batch )
+
+// [1 Supply] Value bought before quality deductions · Format: #,##0
+Gross Procurement Value = SUM ( Fact_Batch[Gross_Procurement_Value_FCFA] )
+
+// [1 Supply] Average price paid per tonne · Format: #,##0
+Avg Procurement Price = DIVIDE ( [Gross Procurement Value], [Total Intake MT] )
+
+// [1 Supply] Illustrative benchmark (same as Parameters) · Format: #,##0
+Benchmark Procurement Price = 2750000
+
+// [1 Supply] Positive = paying above benchmark · Format: #,##0
+Price Variance vs Benchmark = [Avg Procurement Price] - [Benchmark Procurement Price]
+
+// [1 Supply] Tonnes promised to buyers · Format: #,##0.00
+Contracted Volume MT = SUM ( Dim_Contract[Contracted_MT] )
+
+// [1 Supply] Tonnes still missing against contracts · Format: #,##0.00
+Supply Gap MT = [Contracted Volume MT] - [Total Intake MT]
+
+// [1 Supply] Intake as a share of contracted tonnes · Format: 0.0%
+Contract Fulfilment Rate = DIVIDE ( [Total Intake MT], [Contracted Volume MT] )
+
+// ----- 2 Quality -----
+
+// [2 Quality] Batches meeting all rules · Format: #,##0
+Approved Batches = CALCULATE ( [Total Batches], Fact_Batch[Quality_Status] = "APPROVED" )
+
+// [2 Quality] Batches needing correction · Format: #,##0
+High Risk Batches = CALCULATE ( [Total Batches], Fact_Batch[Quality_Status] = "HIGH RISK" )
+
+// [2 Quality] Sub-grade batches · Format: #,##0
+Rejected Batches = CALCULATE ( [Total Batches], Fact_Batch[Quality_Status] = "REJECTED" )
+
+// [2 Quality] Share of batches rejected · Format: 0.0%
+Rejection Rate = DIVIDE ( [Rejected Batches], [Total Batches] )
+
+// [2 Quality] Share of batches not approved · Format: 0.0%
+At-Risk Rate = DIVIDE ( [Total Batches] - [Approved Batches], [Total Batches] )
+
+// [2 Quality] Penalties deducted from suppliers (income farmers lose) · Format: #,##0
+Quality Penalty Exposure = SUM ( Fact_Batch[Quality_Penalty_FCFA] )
+
+// [2 Quality] Penalties as a share of purchase value · Format: 0.00%
+Penalty Rate = DIVIDE ( [Quality Penalty Exposure], [Gross Procurement Value] )
+
+// [2 Quality] Cost of poor quality to Telcar (gross) · Format: #,##0
+COPQ = SUM ( Fact_Batch[COPQ_FCFA] )
+
+// [2 Quality] COPQ after penalties recovered · Format: #,##0
+Net COPQ = SUM ( Fact_Batch[Net_COPQ_FCFA] )
+
+// [2 Quality] COPQ per tonne received · Format: #,##0
+COPQ / MT = DIVIDE ( [COPQ], [Total Intake MT] )
+
+// [2 Quality] Share of COPQ recovered from suppliers · Format: 0.0%
+Penalty Recovery Rate = DIVIDE ( [Quality Penalty Exposure], [COPQ] )
+
+// ----- 3 Operations -----
+
+// [3 Operations] Share of batches GPS-mapped · Format: 0.0%
+GPS Coverage = DIVIDE ( CALCULATE ( [Total Batches], Fact_Batch[GPS_Mapped] = "Yes" ), [Total Batches] )
+
+// [3 Operations] Average completeness of records · Format: 0.0%
+Avg Traceability Completeness = AVERAGE ( Fact_Batch[Traceability_Completeness_pct] ) / 100
+
+// [3 Operations] Tonnes needing record remediation · Format: #,##0.00
+Traceability Gap MT = CALCULATE ( [Total Intake MT], Fact_Batch[Traceability_Gap_Flag] = "Yes" )
+
+// [3 Operations] Average warehouse dwell · Format: 0.0
+Avg Storage Days = AVERAGE ( Fact_Batch[Storage_Days] )
+
+// [3 Operations] Tonnes held beyond the free days · Format: #,##0.00
+MT Stored > 14 Days = CALCULATE ( [Total Intake MT], Fact_Batch[Storage_Days] > 14 )
+
+// [3 Operations] Storage cost beyond 14 days · Format: #,##0
+Excess Storage Cost = SUM ( Fact_Batch[Excess_Storage_Cost_FCFA] )
+
+// [3 Operations] Average days cash is tied up · Format: 0.0
+Working Capital Days = AVERAGE ( Fact_Batch[Working_Capital_Days] )
+
+// [3 Operations] Tonnes shipped after handling loss · Format: #,##0.00
+Shipped MT = SUM ( Fact_Batch[Shipped_Weight_MT] )
+
+// [3 Operations] Shipped as a share of intake · Format: 0.0%
+Shipped Rate = DIVIDE ( [Shipped MT], [Total Intake MT] )
+
+// [3 Operations] Payout value still in stock on 31 Jul 2026 · Format: #,##0
+Unshipped Stock Value = SUM ( Fact_Batch[Inventory_Value_FCFA] )
+
+// ----- 4 Financial -----
+
+// [4 Financial] Value of cocoa sold · Format: #,##0
+Sales Value = SUM ( Fact_Batch[Sale_Value_FCFA] )
+
+// [4 Financial] Sales less all modelled costs · Format: #,##0
+Contribution Margin = SUM ( Fact_Batch[Contribution_Margin_FCFA] )
+
+// [4 Financial] Margin as a share of sales · Format: 0.0%
+Contribution Margin % = DIVIDE ( [Contribution Margin], [Sales Value] )
+
+// [4 Financial] Margin per shipped tonne · Format: #,##0
+Contribution Margin / MT = DIVIDE ( [Contribution Margin], [Shipped MT] )
+
+// [4 Financial] Claims paid to buyers · Format: #,##0
+Customer Claims = SUM ( Fact_Batch[Customer_Claim_FCFA] )
+
+// [4 Financial] Largest customer share of sales · Format: 0.0%
+Top Customer Sales Share = DIVIDE ( MAXX ( VALUES ( Fact_Batch[Customer] ), [Sales Value] ), [Sales Value] )
+
+// [4 Financial] Share of quality problems avoided in the scenario (same as Parameters) · Format: 0%
+Scenario Share = 0.25
+
+// [4 Financial] Margin Telcar gains in the scenario · Format: #,##0
+Scenario Margin Gain = [Net COPQ] * [Scenario Share]
+
+// [4 Financial] Contribution margin in the scenario · Format: #,##0
+Scenario Contribution Margin = [Contribution Margin] + [Scenario Margin Gain]
+
+// [4 Financial] Penalties farmers no longer lose in the scenario · Format: #,##0
+Farmer Income Protected = [Quality Penalty Exposure] * [Scenario Share]
+
+// ----- 5 Priority -----
+
+// [5 Priority] Weighted 0–1 score per buying centre (use with Dim_BuyingCenter[Buying_Center]) · Format: 0.000
+Priority Score =
+VAR copq = DIVIDE ( [COPQ], MAXX ( ALL ( Dim_BuyingCenter[Buying_Center] ), [COPQ] ) )
+VAR rej = DIVIDE ( [Rejection Rate], MAXX ( ALL ( Dim_BuyingCenter[Buying_Center] ), [Rejection Rate] ) )
+VAR vol = DIVIDE ( [Total Intake MT], MAXX ( ALL ( Dim_BuyingCenter[Buying_Center] ), [Total Intake MT] ) )
+VAR gps = DIVIDE ( 1 - [GPS Coverage], MAXX ( ALL ( Dim_BuyingCenter[Buying_Center] ), 1 - [GPS Coverage] ) )
+VAR trc = DIVIDE ( 1 - [Avg Traceability Completeness], MAXX ( ALL ( Dim_BuyingCenter[Buying_Center] ), 1 - [Avg Traceability Completeness] ) )
+RETURN 0.40 * copq + 0.25 * rej + 0.15 * vol + 0.10 * gps + 0.10 * trc
+
+// ----- 6 Visual helpers -----
+
+// [6 Visual helpers] Value for each bar of the COPQ chart (needs the 'COPQ Component' table) · Format: #,##0
+COPQ Component Value =
+SWITCH ( SELECTEDVALUE ( 'COPQ Component'[Component] ),
+    "Grade discounts", SUM ( Fact_Batch[Grade_Discount_FCFA] ),
+    "Excess weight loss", SUM ( Fact_Batch[Excess_Weight_Loss_Value_FCFA] ),
+    "Rehandling", SUM ( Fact_Batch[Rehandling_Cost_FCFA] ),
+    "Customer claims", [Customer Claims],
+    "Penalties recovered", - [Quality Penalty Exposure] )
+
+// [6 Visual helpers] Value for the scenario column chart (needs the 'Scenario' table) · Format: #,##0
+Scenario Margin Value =
+SWITCH ( SELECTEDVALUE ( Scenario[Scenario] ),
+    "Current", [Contribution Margin],
+    "Quality improvement", [Scenario Contribution Margin] )
+
+// [6 Visual helpers] Value for each step of the waterfall (needs the 'Cost Bridge' table); the total equals Contribution Margin · Format: #,##0
+Cost Bridge Value =
+SWITCH ( SELECTEDVALUE ( 'Cost Bridge'[Step] ),
+    "Sales", [Sales Value],
+    "Supplier payout", - CALCULATE ( SUM ( Fact_Batch[Net_Payout_FCFA] ), Fact_Batch[Shipped_Flag] = "Yes" ),
+    "Export levy", - SUM ( Fact_Batch[Export_Levy_FCFA] ),
+    "Logistics", - CALCULATE ( SUM ( Fact_Batch[Logistics_Cost_FCFA] ), Fact_Batch[Shipped_Flag] = "Yes" ),
+    "Storage", - CALCULATE ( SUM ( Fact_Batch[Storage_Cost_FCFA] ), Fact_Batch[Shipped_Flag] = "Yes" ),
+    "Financing", - CALCULATE ( SUM ( Fact_Batch[Financing_Cost_FCFA] ), Fact_Batch[Shipped_Flag] = "Yes" ),
+    "Rehandling", - CALCULATE ( SUM ( Fact_Batch[Rehandling_Cost_FCFA] ), Fact_Batch[Shipped_Flag] = "Yes" ),
+    "Claims", - [Customer Claims] )
